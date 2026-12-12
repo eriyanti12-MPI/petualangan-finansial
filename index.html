@@ -1668,8 +1668,9 @@
                     </div>
 
                     <div class="no-print p-4 rounded-2xl border-2 border-champagneGold/60 bg-beigeLight text-left space-y-2">
-                        <p class="font-display font-bold text-deepNavy">Penyimpanan Hasil Belajar Online</p>
+                        <p class="font-display font-bold text-deepNavy">Penyimpanan Hasil Belajar Online · V3</p>
                         <p id="mpiOnlineStatus" role="status" aria-live="polite" class="text-sm text-royalNavy">Menyiapkan pengiriman hasil belajar…</p>
+                        <p id="mpiDiagStatus" role="status" aria-live="polite" class="text-sm text-royalNavy">Detail diagnostik V3: menunggu misi selesai.</p>
                         <button type="button" onclick="MPIOnline.send()" class="btn-tactile btn-navy text-white px-4 py-2 rounded-xl text-sm font-bold">KIRIM ULANG HASIL BELAJAR</button>
                     </div>
                     <!-- Tombol Navigasi Bawah -->
@@ -3662,6 +3663,32 @@
             return copy;
         }
 
+
+        // SMART DIAGNOSTIC V3: store the first completed run of each mission.
+        const MPIDiagnostic = (() => {
+            const counts=[5,4,5,1,1];
+            let buffers={};
+            function start(m){ buffers[m]={}; }
+            function answer(m,idx,topic,question,chosen,key,correct){
+                if(SessionStore.isMissionCompleted(m)||idx<0||idx>=counts[m-1])return;
+                const b=buffers[m]||(buffers[m]={});
+                const code=`M${m}-${idx+1}`;
+                const a=b[code]||(b[code]={code,topic,question,first:chosen,last:chosen,key,firstCorrect:correct,attempts:0,errors:0});
+                a.last=chosen; a.attempts++; if(!correct)a.errors++;
+            }
+            function puzzle(swaps){
+                if(!SessionStore.isMissionCompleted(4))buffers[4]={'M4-1':{code:'M4-1',topic:'Penyelesaian puzzle (bukan penguasaan konsep)',question:'Susun empat potongan gambar kalkulator.',swaps}};
+            }
+            function commit(m){
+                if(SessionStore.isMissionCompleted(m))return;
+                const items=Object.values(buffers[m]||{}).sort((a,b)=>a.code.localeCompare(b.code));
+                if(items.length!==counts[m-1])return;
+                const st=SessionStore.state;
+                (st.diagV3||(st.diagV3={}))[m]=JSON.parse(JSON.stringify(items));
+            }
+            return {start,answer,puzzle,commit};
+        })();
+
         const Mission1Game = {
             cards: [],
             currentIndex: 0,
@@ -3679,6 +3706,7 @@
                 this.firstTryCorrect = 0;
                 this.earnedScore = 0;
                 this.isPracticeMode = SessionStore.isMissionCompleted(1);
+                MPIDiagnostic.start(1);
 
                 document.getElementById('m1PaketBadge').textContent = paket;
                 document.getElementById('m1PracticeBadge').classList.toggle('hidden', !this.isPracticeMode);
@@ -3712,6 +3740,8 @@
                 const card = this.cards[this.currentIndex];
                 if (!card) return;
 
+                const diagIndex = (ContentStore.mission1Bank[SessionStore.state.paket] || ContentStore.mission1Bank['Paket C']).findIndex(q=>q.text===card.text);
+                MPIDiagnostic.answer(1,diagIndex,'Kebutuhan dan keinginan',card.text,chosenCategory,card.category,chosenCategory===card.category);
                 if (chosenCategory === card.category) {
                     if (typeof playCorrectSound === 'function') playCorrectSound();
                     if (this.attemptsCurrent === 0) {
@@ -3796,6 +3826,7 @@
                 this.firstTryCorrect = 0;
                 this.earnedScore = 0;
                 this.isPracticeMode = SessionStore.isMissionCompleted(2);
+                MPIDiagnostic.start(2);
 
                 document.getElementById('m2PaketBadge').textContent = paket;
                 document.getElementById('m2PracticeBadge').classList.toggle('hidden', !this.isPracticeMode);
@@ -3903,6 +3934,8 @@
                 const leftPair = this.pairs.find(p => p.pairId === this.selectedLeftId);
                 if (!leftPair) return;
 
+                const diagPair=this.pairs.find(p=>p.pairId===rightPairId);
+                if(diagPair) MPIDiagnostic.answer(2,this.pairs.findIndex(p=>p.pairId===leftPair.pairId),'Konsep finansial',leftPair.activity,diagPair.concept,leftPair.concept,this.selectedLeftId===rightPairId);
                 if (this.selectedLeftId === rightPairId) {
                     // Pasangan Benar
                     if (typeof playCorrectSound === 'function') playCorrectSound();
@@ -3978,6 +4011,7 @@
                 this.firstTryCorrect = 0;
                 this.earnedScore = 0;
                 this.isPracticeMode = SessionStore.isMissionCompleted(3);
+                MPIDiagnostic.start(3);
 
                 document.getElementById('m3PaketBadge').textContent = paket;
                 document.getElementById('m3PracticeBadge').classList.toggle('hidden', !this.isPracticeMode);
@@ -4024,6 +4058,8 @@
                 const item = this.questions[this.currentIndex];
                 if (!item) return;
 
+                const diagIndex=(ContentStore.mission3Bank[SessionStore.state.paket] || ContentStore.mission3Bank['Paket C']).findIndex(q=>q.question===item.question);
+                if(typeof item.options[chosenIndex]==='string') MPIDiagnostic.answer(3,diagIndex,item.topic,item.question,item.options[chosenIndex],item.options[item.correctIndex],chosenIndex===item.correctIndex);
                 if (chosenIndex === item.correctIndex) {
                     if (typeof playCorrectSound === 'function') playCorrectSound();
                     if (this.attemptsCurrent === 0) {
@@ -4293,6 +4329,7 @@
                     playMissionCompleteSound();
                 }
 
+                MPIDiagnostic.puzzle(swapCount);
                 const isNewRecord = SessionStore.recordMissionResult(4, 10);
                 const recordedScore = isNewRecord ? 10 : (SessionStore.state.missionScores[4] ?? 10);
                 const totalCompleted = SessionStore.state.completedMissions.length;
@@ -4725,6 +4762,8 @@
                 syncStatusUI();
 
                 const isExactMatch = currentCards.every((card, idx) => card.id === correctSequence[idx].id);
+                const diagSequence=cards=>cards.map((card,i)=>`${i+1}. ${card.text}`).join(' | ');
+                MPIDiagnostic.answer(5,0,'Strategi keuangan','Susun lima langkah strategi keuangan sesuai urutan.',diagSequence(currentCards),diagSequence(correctSequence),isExactMatch);
                 const paket = SessionStore.state.paket || 'Paket C';
 
                 if (isExactMatch) {
@@ -4812,6 +4851,7 @@
                 const bank = ContentStore.mission5Bank[paket] || ContentStore.mission5Bank['Paket C'];
                 correctSequence = bank.map(item => ({ ...item }));
                 currentCards = getShuffledSteps(correctSequence);
+                MPIDiagnostic.start(5);
                 checkCount = 0;
                 earnedScore = 0;
                 isSolved = false;
@@ -5731,31 +5771,56 @@ const MPIOnline = (() => {
     if(!s.onlineId){s.onlineId=id();s.onlineStartedAt=new Date().toISOString();s.onlineUpdatedAt=s.onlineStartedAt;SessionStore.save();}
   }
   function key(d){return d.id+':'+d.rev;}
-  function verify(d){return new Promise(resolve=>{
+  function verify(d,mission){return new Promise(resolve=>{
     const cb='mpiAck_'+id(), script=document.createElement('script');
     let timeout;
     const finish=ok=>{clearTimeout(timeout);script.remove();delete window[cb];resolve(ok);};
     window[cb]=r=>finish(r&&r.ok===true);
     script.onerror=()=>finish(false);
     const q=new URLSearchParams({callback:cb,id:d.id,rev:String(d.rev),nonce:id()});
+    if(mission){q.set('kind','diag-v3');q.set('mission',String(mission));}
     script.src=MPI_WEB_APP_URL+'?'+q.toString();
     timeout=setTimeout(()=>finish(false),12000); document.head.appendChild(script);
   });}
+  function diagStatus(msg){const el=document.getElementById('mpiDiagStatus');if(el)el.textContent=msg;}
+  function pendingDiag(d){
+    const st=SessionStore.state;
+    if(!d||st.onlineId!==d.id)return [];
+    return Object.entries(st.diagV3||{}).filter(([m,items])=>d.scores[Number(m)-1]!==null&&Array.isArray(items)&&!(st.diagAckV3||{})[m]);
+  }
+  async function post(payload){
+    const ctl=new AbortController(), timeout=setTimeout(()=>ctl.abort(),15000);
+    try{await fetch(MPI_WEB_APP_URL,{method:'POST',mode:'no-cors',credentials:'omit',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(payload),signal:ctl.signal});}catch(e){}finally{clearTimeout(timeout);}
+  }
+  async function confirmed(d,m){let ok=await verify(d,m);if(!ok){await new Promise(r=>setTimeout(r,1200));ok=await verify(d,m);}return ok;}
   async function send(){
     if(running){requested=true;return;}
     const d=snapshot(); if(!d)return;
     if(!configured()){status('Database belum dihubungkan oleh tutor. Hasil masih lokal.');return;}
-    if(key(d)===acked){status('✓ Hasil terbaru sudah tersimpan di database tutor.');return;}
-    if(!navigator.onLine){status('Internet terputus. Biarkan tab ini terbuka dan kirim ulang saat online.');return;}
-    running=true; requested=false; status('Sedang mengirim hasil belajar…');
+    if(!navigator.onLine){status('Internet terputus. Biarkan tab ini terbuka dan kirim ulang saat online.');diagStatus('Detail diagnostik belum dikirim.');return;}
+    running=true; requested=false;
     try{
-      const ctl=new AbortController(), timeout=setTimeout(()=>ctl.abort(),15000);
-      try{await fetch(MPI_WEB_APP_URL,{method:'POST',mode:'no-cors',credentials:'omit',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(d),signal:ctl.signal});}catch(e){}finally{clearTimeout(timeout);}
-      let ok=await verify(d);
-      if(!ok){await new Promise(r=>setTimeout(r,1200));ok=await verify(d);}
-      if(ok){acked=key(d); if(SessionStore.state.onlineId===d.id){SessionStore.state.onlineAck=acked;SessionStore.save();}status('✓ Hasil terbaru sudah tersimpan di database tutor.');}
-      else status('Penyimpanan belum terkonfirmasi. Tekan Kirim Ulang; jangan tutup tab dahulu.');
-    }catch(e){status('Penyimpanan belum terkonfirmasi. Silakan kirim ulang.');}
+      if(key(d)!==acked){
+        status('Sedang mengirim hasil belajar…');
+        await post(d);
+        if(!(await confirmed(d))){status('Penyimpanan belum terkonfirmasi. Tekan Kirim Ulang; jangan tutup tab dahulu.');return;}
+        if(SessionStore.state.onlineId!==d.id)return;
+        acked=key(d); SessionStore.state.onlineAck=acked;SessionStore.save();
+      }
+      status('✓ Hasil terbaru sudah tersimpan di database tutor.');
+      for(const [m,items] of pendingDiag(d)){
+        if(SessionStore.state.onlineId!==d.id)return;
+        diagStatus('Mengirim detail diagnostik Misi '+m+'…');
+        await post({kind:'diag-v3',id:d.id,mission:Number(m),items});
+        const ok=await confirmed(d,Number(m));
+        if(SessionStore.state.onlineId!==d.id)return;
+        if(ok){const st=SessionStore.state;(st.diagAckV3||(st.diagAckV3={}))[m]=true;SessionStore.save();}
+      }
+      if(SessionStore.state.onlineId!==d.id)return;
+      const st=SessionStore.state, count=Object.keys(st.diagAckV3||{}).length;
+      const captured=Object.keys(st.diagV3||{}).length;
+      diagStatus(pendingDiag(snapshot()).length?'Detail belum terkonfirmasi seluruhnya ('+count+'/'+captured+' misi). Tekan Kirim Ulang dan jangan tutup tab.':captured?'✓ Detail diagnostik tersimpan: '+count+' misi.':'Detail diagnostik V3: menunggu misi baru selesai.');
+    }catch(e){status('Penyimpanan belum terkonfirmasi. Silakan kirim ulang.');diagStatus('Periksa detail diagnostik dan kirim ulang.');}
     finally{running=false;const now=snapshot();if(now&&(requested||key(now)!==key(d)))schedule();}
   }
   function schedule(){clearTimeout(timer);timer=setTimeout(send,150);}
@@ -5772,11 +5837,11 @@ const MPIOnline = (() => {
     const oldProfile=SessionStore.setLearnerProfile;
     SessionStore.setLearnerProfile=function(...args){const result=oldProfile.apply(this,args);ensure();schedule();return result;};
     const oldRecord=SessionStore.recordMissionResult;
-    SessionStore.recordMissionResult=function(...args){const result=oldRecord.apply(this,args);if(result){ensure();this.state.onlineUpdatedAt=new Date().toISOString();this.save();schedule();}return result;};
+    SessionStore.recordMissionResult=function(...args){MPIDiagnostic.commit(Number(args[0]));const result=oldRecord.apply(this,args);if(result){ensure();this.state.onlineUpdatedAt=new Date().toISOString();this.save();schedule();}return result;};
     const oldNavigate=AppRouter.navigate;
     AppRouter.navigate=function(...args){const result=oldNavigate.apply(this,args);if(args[0]==='ending')schedule();return result;};
     const oldReset=SmartExport.executeResetSession;
-    SmartExport.executeResetSession=function(...args){const d=snapshot();if(d&&configured()&&key(d)!==acked&&!confirm('Hasil terbaru belum terkonfirmasi tersimpan. Tetap hapus sesi?'))return;return oldReset.apply(this,args);};
+    SmartExport.executeResetSession=function(...args){const d=snapshot();if(d&&configured()&&(key(d)!==acked||pendingDiag(d).length)&&!confirm('Hasil atau detail terbaru belum terkonfirmasi tersimpan. Tetap hapus sesi?'))return;return oldReset.apply(this,args);};
     ensure();acked=SessionStore.state.onlineAck||'';
     if(snapshot())schedule();
     window.addEventListener('online',schedule);
