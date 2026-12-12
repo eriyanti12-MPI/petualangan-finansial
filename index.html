@@ -590,13 +590,13 @@
                             </div>
 
                             <form id="learnerForm" class="space-y-3.5" novalidate>
-                                <!-- Input 1: Nama Panggilan -->
+                                <!-- Input 1: Nama Lengkap -->
                                 <div>
                                     <label for="inputNickname" class="block text-xs sm:text-sm font-bold text-deepNavy mb-1">
-                                        Nama Panggilan <span class="text-red-600">*</span>
+                                        Nama Lengkap <span class="text-red-600">*</span>
                                     </label>
-                                    <input type="text" id="inputNickname" name="nickname" required maxlength="30"
-                                        placeholder="Contoh: Budi, Sari, Andi..."
+                                    <input type="text" id="inputNickname" name="nickname" required maxlength="80"
+                                        placeholder="Contoh: Budi Santoso"
                                         class="w-full px-4 py-2.5 sm:py-3 rounded-xl border-2 border-softBeige bg-white text-deepNavy font-semibold text-sm sm:text-base focus:outline-none focus:border-royalNavy focus:ring-4 focus:ring-champagneGold/25 transition">
                                 </div>
 
@@ -687,7 +687,7 @@
                 </div>
 
                 <p class="text-[11px] sm:text-xs text-softBeige/80 text-center sm:text-right">
-                    Data sesi tersimpan lokal di perangkat &bull; SMART PKBM Indonesia
+                    Identitas dan hasil belajar dikirim ke database privat tutor saat online &bull; SMART PKBM Indonesia
                 </p>
             </div>
         </section>
@@ -1667,6 +1667,11 @@
                         </p>
                     </div>
 
+                    <div class="no-print p-4 rounded-2xl border-2 border-champagneGold/60 bg-beigeLight text-left space-y-2">
+                        <p class="font-display font-bold text-deepNavy">Penyimpanan Hasil Belajar Online</p>
+                        <p id="mpiOnlineStatus" role="status" aria-live="polite" class="text-sm text-royalNavy">Menyiapkan pengiriman hasil belajar…</p>
+                        <button type="button" onclick="MPIOnline.send()" class="btn-tactile btn-navy text-white px-4 py-2 rounded-xl text-sm font-bold">KIRIM ULANG HASIL BELAJAR</button>
+                    </div>
                     <!-- Tombol Navigasi Bawah -->
                     <div class="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 pt-1">
                         <button type="button" id="btnViewCertificate" onclick="SmartAchievement.openCertificate()" disabled
@@ -4123,13 +4128,13 @@
                 const paket = paketInput ? paketInput.value : 'Paket C';
 
                 if (!nickname && !pkbm) {
-                    formErrorText.textContent = 'Silakan isi Nama Panggilan dan Asal PKBM terlebih dahulu.';
+                    formErrorText.textContent = 'Silakan isi Nama Lengkap dan Asal PKBM terlebih dahulu.';
                     formErrorBox.classList.remove('hidden');
                     document.getElementById('inputNickname').focus();
                     return;
                 }
                 if (!nickname) {
-                    formErrorText.textContent = 'Nama Panggilan warga belajar wajib diisi.';
+                    formErrorText.textContent = 'Nama Lengkap warga belajar wajib diisi.';
                     formErrorBox.classList.remove('hidden');
                     document.getElementById('inputNickname').focus();
                     return;
@@ -5705,5 +5710,81 @@
             return { init, replay, clearPendingAnimations, resetSessionFlag };
         })();
     </script>
+<script>
+// SMART MPI ONLINE: ubah satu baris URL setelah deployment Apps Script.
+const MPI_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbynGGBFRKVfGX_oZ2f7G_t6huoxqUyGTZj3Pc4qWwug0QPE2BEF-UlrA0lQTqARZzkb/exec';
+const MPIOnline = (() => {
+  const max = [25,20,25,10,20];
+  let running=false, requested=false, acked='', timer=null;
+  function id(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');}
+  function configured(){return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(MPI_WEB_APP_URL);}
+  function status(msg){const el=document.getElementById('mpiOnlineStatus'); if(el) el.textContent=msg;}
+  function snapshot(){
+    const s=SessionStore.state;
+    if(!s.nickname||!s.pkbm||!s.onlineId)return null;
+    const scores=max.map((m,i)=>s.completedMissions.includes(i+1)?Math.max(0,Math.min(m,Number(s.missionScores[i+1]||0))):null);
+    return {id:s.onlineId,mpi:'PKBM-FINANSIAL-01',nama:s.nickname,pkbm:s.pkbm,paket:s.paket,startedAt:s.onlineStartedAt,updatedAt:s.onlineUpdatedAt,scores,rev:1+scores.filter(v=>v!==null).length};
+  }
+  function ensure(){
+    const s=SessionStore.state;
+    if(!s.nickname||!s.pkbm)return;
+    if(!s.onlineId){s.onlineId=id();s.onlineStartedAt=new Date().toISOString();s.onlineUpdatedAt=s.onlineStartedAt;SessionStore.save();}
+  }
+  function key(d){return d.id+':'+d.rev;}
+  function verify(d){return new Promise(resolve=>{
+    const cb='mpiAck_'+id(), script=document.createElement('script');
+    let timeout;
+    const finish=ok=>{clearTimeout(timeout);script.remove();delete window[cb];resolve(ok);};
+    window[cb]=r=>finish(r&&r.ok===true);
+    script.onerror=()=>finish(false);
+    const q=new URLSearchParams({callback:cb,id:d.id,rev:String(d.rev),nonce:id()});
+    script.src=MPI_WEB_APP_URL+'?'+q.toString();
+    timeout=setTimeout(()=>finish(false),12000); document.head.appendChild(script);
+  });}
+  async function send(){
+    if(running){requested=true;return;}
+    const d=snapshot(); if(!d)return;
+    if(!configured()){status('Database belum dihubungkan oleh tutor. Hasil masih lokal.');return;}
+    if(key(d)===acked){status('✓ Hasil terbaru sudah tersimpan di database tutor.');return;}
+    if(!navigator.onLine){status('Internet terputus. Biarkan tab ini terbuka dan kirim ulang saat online.');return;}
+    running=true; requested=false; status('Sedang mengirim hasil belajar…');
+    try{
+      const ctl=new AbortController(), timeout=setTimeout(()=>ctl.abort(),15000);
+      try{await fetch(MPI_WEB_APP_URL,{method:'POST',mode:'no-cors',credentials:'omit',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(d),signal:ctl.signal});}catch(e){}finally{clearTimeout(timeout);}
+      let ok=await verify(d);
+      if(!ok){await new Promise(r=>setTimeout(r,1200));ok=await verify(d);}
+      if(ok){acked=key(d); if(SessionStore.state.onlineId===d.id){SessionStore.state.onlineAck=acked;SessionStore.save();}status('✓ Hasil terbaru sudah tersimpan di database tutor.');}
+      else status('Penyimpanan belum terkonfirmasi. Tekan Kirim Ulang; jangan tutup tab dahulu.');
+    }catch(e){status('Penyimpanan belum terkonfirmasi. Silakan kirim ulang.');}
+    finally{running=false;const now=snapshot();if(now&&(requested||key(now)!==key(d)))schedule();}
+  }
+  function schedule(){clearTimeout(timer);timer=setTimeout(send,150);}
+  function init(){
+    // Lindungi nilai peserta sebelumnya agar tidak berpindah ke identitas lain.
+    document.getElementById('learnerForm').addEventListener('submit',e=>{
+      const s=SessionStore.state, nama=document.getElementById('inputNickname').value.trim(), pkbm=document.getElementById('inputPkbm').value.trim(), paket=document.querySelector('input[name="paket"]:checked')?.value||'Paket C';
+      if(s.onlineId&&s.nickname&&(nama!==s.nickname||pkbm!==s.pkbm||paket!==s.paket)){
+        e.preventDefault();e.stopImmediatePropagation();
+        if(confirm('Identitas sesi berbeda. Mulai petualangan baru? Pastikan hasil sebelumnya sudah tersimpan.')){SmartExport.confirmNewAdventure();}
+        return;
+      }
+    },true);
+    const oldProfile=SessionStore.setLearnerProfile;
+    SessionStore.setLearnerProfile=function(...args){const result=oldProfile.apply(this,args);ensure();schedule();return result;};
+    const oldRecord=SessionStore.recordMissionResult;
+    SessionStore.recordMissionResult=function(...args){const result=oldRecord.apply(this,args);if(result){ensure();this.state.onlineUpdatedAt=new Date().toISOString();this.save();schedule();}return result;};
+    const oldNavigate=AppRouter.navigate;
+    AppRouter.navigate=function(...args){const result=oldNavigate.apply(this,args);if(args[0]==='ending')schedule();return result;};
+    const oldReset=SmartExport.executeResetSession;
+    SmartExport.executeResetSession=function(...args){const d=snapshot();if(d&&configured()&&key(d)!==acked&&!confirm('Hasil terbaru belum terkonfirmasi tersimpan. Tetap hapus sesi?'))return;return oldReset.apply(this,args);};
+    ensure();acked=SessionStore.state.onlineAck||'';
+    if(snapshot())schedule();
+    window.addEventListener('online',schedule);
+  }
+  return {init,send};
+})();
+window.addEventListener('DOMContentLoaded',()=>MPIOnline.init());
+
+</script>
 </body>
 </html>
